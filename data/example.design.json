@@ -1,0 +1,34 @@
+{
+  "$comment": "The qsys-qrwc-svelte room template's schema, for trying mock mode. Use your project's qsys/design.json instead.",
+  "version": 1,
+  "design": "RoomTemplate",
+  "managedBy": "agent",
+  "types": {
+    "Room": {
+      "designer": "Text Controller (custom controls)",
+      "controls": {
+        "Power": { "kind": "button", "readOnly": true },
+        "PowerOn": { "kind": "trigger" },
+        "PowerOff": { "kind": "trigger" },
+        "Warming": { "kind": "button", "readOnly": true },
+        "Cooling": { "kind": "button", "readOnly": true },
+        "Name": { "kind": "text", "readOnly": true },
+        "Source": { "kind": "knob" },
+        "MicMute": { "kind": "button" }
+      }
+    },
+    "Gain": {
+      "designer": "Gain (Ramp Controls on)",
+      "controls": {
+        "gain": { "kind": "knob" },
+        "mute": { "kind": "button" },
+        "stepper.increase": { "kind": "button" },
+        "stepper.decrease": { "kind": "button" }
+      }
+    }
+  },
+  "components": {
+    "Room": "Room",
+    "ProgramGain": "Gain"
+  }
+}

@@ -1,0 +1,7 @@
+node_modules
+dist
+test
+.git
+*.md
+data/*.snapshot.json
+TESTING.md

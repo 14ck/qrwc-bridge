@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>qrwc-bridge</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #fff; --text: #1d2330; --muted: #667085; --line: #dfe3ea;
+    --accent: #2b6cb0; --accent-text: #fff; --ok: #2f855a; --bad: #c53030; --on: #dd6b20;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12151b; --panel: #1b1f27; --text: #e6e9ef; --muted: #98a2b3; --line: #2c323d;
+      --accent: #63a4e8; --accent-text: #0b1220; --ok: #68d391; --bad: #fc8181; --on: #f6ad55;
+      color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; padding: 12px 16px;
+           background: var(--panel); border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 16px; margin: 0; }
+  .pill { padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+  .pill.ok { color: var(--ok); border-color: var(--ok); }
+  .pill.bad { color: var(--bad); border-color: var(--bad); }
+  .spacer { flex: 1; }
+  button { font: inherit; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--line);
+           background: var(--panel); color: var(--text); cursor: pointer; }
+  button.primary, button.on { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+  button.lit { background: var(--on); color: #111; border-color: var(--on); }
+  main { display: grid; grid-template-columns: minmax(160px, 220px) 1fr; gap: 16px; padding: 16px; }
+  main > * { min-width: 0; }
+  @media (max-width: 640px) { main { grid-template-columns: 1fr; } }
+  nav { display: flex; flex-direction: column; gap: 4px; }
+  nav button { text-align: left; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: 6px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; }
+  th { color: var(--muted); font-weight: 500; font-size: 12px; }
+  td.name { font-family: ui-monospace, monospace; white-space: nowrap; }
+  td.muted, .muted { color: var(--muted); }
+  input[type=text], input[type=number], select { font: inherit; padding: 3px 6px; border-radius: 6px;
+           border: 1px solid var(--line); background: var(--bg); color: var(--text); width: 100%; max-width: 260px; }
+  input[type=range] { width: 160px; vertical-align: middle; }
+  .edit { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  #pressed { font-family: ui-monospace, monospace; font-size: 12px; }
+  .empty { padding: 24px; color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>qrwc-bridge</h1>
+  <span id="mode" class="pill">…</span>
+  <span id="design" class="muted"></span>
+  <span id="panels" class="muted"></span>
+  <span class="spacer"></span>
+  <button id="disconnect" title="Close every panel's connection once; panels reconnect">Drop panels</button>
+  <button id="offline" title="Refuse panels, like a Core that's offline">Go offline</button>
+</header>
+<main>
+  <nav id="components"></nav>
+  <div>
+    <section id="controls"><div class="empty">Pick a component.</div></section>
+    <p id="pressed" class="muted"></p>
+  </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+let info = null, selected = new URLSearchParams(location.search).get('component'), editing = false;
+
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error || r.statusText);
+  return data;
+}
+
+async function refreshInfo() {
+  try {
+    info = await api('/api/info');
+    const up = !!info.status && !info.offline;
+    $('mode').textContent = `${info.mode}${info.offline ? ' · offline' : ''}`;
+    $('mode').className = 'pill ' + (up ? 'ok' : 'bad');
+    $('design').textContent = info.status ? `${info.status.DesignName} · ${info.status.Platform} · ${info.status.State}` : 'No Q-SYS design: is Designer in Emulate mode?';
+    $('panels').textContent = `${info.panels.length} panel${info.panels.length === 1 ? '' : 's'} connected`;
+    $('offline').textContent = info.offline ? 'Go online' : 'Go offline';
+    $('offline').className = info.offline ? 'primary' : '';
+    $('pressed').textContent = info.pressed?.length ? `Triggers fired: ${info.pressed.slice(-8).join(' · ')}` : '';
+  } catch (e) {
+    $('mode').textContent = 'bridge unreachable';
+    $('mode').className = 'pill bad';
+  }
+}
+
+async function refreshComponents() {
+  const nav = $('components');
+  let list = [];
+  try { list = await api('/api/components'); } catch { /* no design yet */ }
+  nav.replaceChildren(...list.map((c) => {
+    const b = document.createElement('button');
+    b.textContent = c.Name;
+    b.title = c.Type;
+    b.className = c.Name === selected ? 'on' : '';
+    b.onclick = () => { selected = c.Name; refreshComponents(); refreshControls(); };
+    return b;
+  }));
+  if (!list.length) nav.innerHTML = '<span class="muted">No components. In emulate mode, set Code Access to External or All.</span>';
+}
+
+function set(control, value) {
+  return api('/api/set', { component: selected, control, value }).then(refreshControls).catch((e) => alert(e.message));
+}
+
+function editor(c) {
+  const wrap = document.createElement('div');
+  wrap.className = 'edit';
+  const on = typeof c.Value === 'boolean' ? c.Value : c.Value >= 0.5;
+  if (c.Type === 'Trigger') {
+    const b = document.createElement('button');
+    b.textContent = 'Fire';
+    b.onclick = () => set(c.Name, 1);
+    wrap.append(b);
+  } else if (c.Type === 'Boolean') {
+    const b = document.createElement('button');
+    b.textContent = on ? 'On' : 'Off';
+    b.className = on ? 'lit' : '';
+    b.onclick = () => set(c.Name, !on);
+    wrap.append(b);
+  } else if (c.Type === 'Text' || c.Type === 'String' || Array.isArray(c.Choices)) {
+    if (c.Choices?.length) {
+      const s = document.createElement('select');
+      for (const ch of ['', ...c.Choices]) s.add(new Option(ch || '—', ch, false, ch === c.String));
+      s.onchange = () => set(c.Name, s.value);
+      wrap.append(s);
+    } else {
+      const t = document.createElement('input');
+      t.type = 'text';
+      t.value = c.String ?? '';
+      t.onfocus = () => (editing = true);
+      t.onblur = () => (editing = false);
+      t.onkeydown = (e) => { if (e.key === 'Enter') { editing = false; set(c.Name, t.value); } };
+      wrap.append(t);
+    }
+  } else {
+    const r = document.createElement('input');
+    r.type = 'range'; r.min = 0; r.max = 1; r.step = 0.001; r.value = c.Position ?? 0;
+    r.onpointerdown = () => (editing = true);
+    r.onchange = () => { editing = false; set(c.Name, { position: Number(r.value) }); };
+    const n = document.createElement('input');
+    n.type = 'number'; n.step = 'any'; n.value = typeof c.Value === 'number' ? c.Value : ''; n.style.width = '90px';
+    n.onfocus = () => (editing = true);
+    n.onblur = () => (editing = false);
+    n.onkeydown = (e) => { if (e.key === 'Enter') { editing = false; set(c.Name, Number(n.value)); } };
+    wrap.append(r, n);
+  }
+  return wrap;
+}
+
+async function refreshControls() {
+  if (!selected || editing) return;
+  let controls;
+  try { controls = await api('/api/controls?component=' + encodeURIComponent(selected)); }
+  catch (e) { $('controls').innerHTML = `<div class="empty">${e.message}</div>`; return; }
+  const table = document.createElement('table');
+  table.innerHTML = '<tr><th>Control</th><th>Type</th><th>String</th><th>Value</th><th>Set</th></tr>';
+  for (const c of controls) {
+    const tr = table.insertRow();
+    const cell = (text, cls) => { const td = tr.insertCell(); td.textContent = text ?? ''; if (cls) td.className = cls; return td; };
+    cell(c.Name, 'name');
+    cell(`${c.Type ?? ''}${c.Direction === 'Read Only' ? ' · read only' : ''}`, 'muted');
+    cell(c.String);
+    cell(typeof c.Value === 'number' ? +c.Value.toFixed(3) : c.Value, 'muted');
+    tr.insertCell().append(editor(c));
+  }
+  $('controls').replaceChildren(table);
+}
+
+$('disconnect').onclick = () => api('/api/disconnect', {}).then(refreshInfo);
+$('offline').onclick = () => api('/api/offline', { offline: !info?.offline }).then(refreshInfo);
+
+refreshInfo().then(refreshComponents);
+setInterval(refreshInfo, 1000);
+setInterval(refreshControls, 400);
+setInterval(() => { if (!document.querySelector('#components button')) refreshComponents(); }, 2000);
+</script>
+</body>
+</html>

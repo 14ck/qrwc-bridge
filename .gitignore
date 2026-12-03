@@ -1,0 +1,6 @@
+node_modules/
+dist/
+data/*.snapshot.json
+*.pem
+.env
+TESTING.md

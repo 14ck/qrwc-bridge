@@ -1,0 +1,4 @@
+{
+  "Room": { "Name": "Main Conference", "Source": { "min": 0, "max": 6, "value": 0 } },
+  "ProgramGain": { "gain": { "min": -100, "max": 20, "value": -20 } }
+}

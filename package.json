@@ -1,0 +1,38 @@
+{
+  "name": "qrwc-bridge",
+  "version": "0.1.0",
+  "description": "A stand-in Q-SYS Core for QRWC panels: bridges QRWC to Q-SYS Designer's Emulate mode (QRC), or serves a mock design.",
+  "type": "module",
+  "license": "UNLICENSED",
+  "private": true,
+  "packageManager": "pnpm@12.23.0",
+  "bin": {
+    "qrwc-bridge": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "ui"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "prepare": "pnpm build",
+    "check": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "start": "node dist/cli.js",
+    "dev:mock": "node src/cli.ts mock data/example.design.json --seed data/example.seed.json",
+    "dev:emulate": "node src/cli.ts emulate"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@q-sys/qrwc": "^1.0.0",
+    "@types/node": "^22.10.0",
+    "@types/ws": "^8.5.13",
+    "typescript": "^5.8.0",
+    "vitest": "^3.0.0"
+  }
+}
