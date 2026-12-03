@@ -3,6 +3,7 @@ import type { Backend, BackendEvents } from './backend.ts';
 import { ControlCache } from './cache.ts';
 import type { Log } from './log.ts';
 import { QrcClient } from './qrc-client.ts';
+import type { Traffic } from './traffic.ts';
 import { ErrorCode, RpcError, type ComponentInfo, type ControlChange, type ControlState, type EngineStatus, type SetRequest } from './types.ts';
 
 export interface QrcBackendOptions {
@@ -13,6 +14,8 @@ export interface QrcBackendOptions {
   /** How often the bridge polls Designer for changes. */
   pollMs?: number;
   log: Log;
+  /** Records every QRC message, for the Debug tab. */
+  traffic?: Traffic;
 }
 
 // QRC allows only 4 change groups per connection, so every panel shares this one. Each panel's own
@@ -162,10 +165,14 @@ export class QrcBackend extends EventEmitter<BackendEvents> implements Backend {
 
   async #connect() {
     if (this.#closed) return;
-    const { host, port, log } = this.#opt;
+    const { host, port, log, traffic } = this.#opt;
     let client: QrcClient | undefined;
     try {
       client = await QrcClient.connect(host, port);
+      if (traffic) {
+        traffic.record('design', 'event', this.target, `Connected to ${this.target}`);
+        client.on('traffic', (dir, text, method) => traffic.record('design', dir, this.target, text, method));
+      }
       client.on('notification', (method, params) => {
         if (method === 'EngineStatus' && params && typeof params === 'object') this.#setStatus(params as EngineStatus);
       });
@@ -192,6 +199,7 @@ export class QrcBackend extends EventEmitter<BackendEvents> implements Backend {
       // Log each distinct failure once, not every retry.
       if (why !== this.#lastFailure) {
         log.warn(`Can't reach Q-SYS at ${this.target}: ${why}. Is Designer open in Emulate mode (F6)? Retrying…`);
+        traffic?.record('design', 'event', this.target, `Can't reach ${this.target}: ${why}. Retrying…`);
         this.#lastFailure = why;
       }
       this.#scheduleRetry();
@@ -205,6 +213,7 @@ export class QrcBackend extends EventEmitter<BackendEvents> implements Backend {
     this.#stopTimers();
     this.cache.clear();
     if (!this.#closed) this.#opt.log.warn(`Lost Q-SYS at ${this.target} (${reason}). Retrying…`);
+    this.#opt.traffic?.record('design', 'event', this.target, `Lost ${this.target}: ${reason}`);
     this.emit('down', reason);
     this.#scheduleRetry();
   }

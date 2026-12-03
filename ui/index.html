@@ -47,6 +47,37 @@
   .edit { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   #pressed { font-family: ui-monospace, monospace; font-size: 12px; }
   .empty { padding: 24px; color: var(--muted); }
+  .tabs { display: flex; gap: 4px; padding: 8px 16px 0; border-bottom: 1px solid var(--line); background: var(--panel); }
+  .tabs button { border-radius: 6px 6px 0 0; border-bottom: none; margin-bottom: -1px; }
+  .tabs button.on { background: var(--bg); color: var(--text); border-color: var(--line); border-bottom: 1px solid var(--bg);
+                    box-shadow: inset 0 2px 0 var(--accent); font-weight: 600; }
+  [hidden] { display: none !important; }
+
+  /* Debug tab: the page fills the window and each pane scrolls on its own. */
+  body.debugging { height: 100dvh; display: flex; flex-direction: column; }
+  #view-debug { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 12px 16px 16px; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+  .toolbar label { display: flex; gap: 6px; align-items: center; color: var(--muted); }
+  .panes { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 900px) { .panes { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; } }
+  .pane { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+  .pane h2 { display: flex; gap: 10px; align-items: center; margin: 0; padding: 8px 10px; font-size: 14px;
+             border-bottom: 1px solid var(--line); }
+  .pane h2 select { width: auto; font-size: 12px; }
+  .log { flex: 1; min-height: 0; overflow: auto; font: 12px/1.45 ui-monospace, monospace; }
+  .msg { border-bottom: 1px solid var(--line); }
+  .msg summary { display: flex; gap: 8px; padding: 3px 10px; cursor: pointer; white-space: nowrap; list-style: none; }
+  .msg summary::-webkit-details-marker { display: none; }
+  .msg summary:hover { background: var(--bg); }
+  .msg .t { color: var(--muted); }
+  .msg .dir { min-width: 7.5em; }
+  .msg .dir.to { color: var(--accent); }
+  .msg .dir.from { color: var(--ok); }
+  .msg .m { font-weight: 600; }
+  .msg .p { color: var(--muted); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .msg.err .m, .msg.err .p { color: var(--bad); }
+  .msg.event summary { color: var(--muted); font-style: italic; cursor: default; }
+  .msg pre { margin: 0; padding: 6px 10px 10px 28px; white-space: pre-wrap; word-break: break-all; background: var(--bg); }
 </style>
 </head>
 <body>
@@ -59,13 +90,35 @@
   <button id="disconnect" title="Close every panel's connection once; panels reconnect">Drop panels</button>
   <button id="offline" title="Refuse panels, like a Core that's offline">Go offline</button>
 </header>
-<main>
+<div class="tabs" id="tabs" hidden>
+  <button data-tab="controls" class="on">Controls</button>
+  <button data-tab="debug" title="Every message between the panels, the bridge and the design">Debug</button>
+</div>
+<main id="view-controls">
   <nav id="components"></nav>
   <div>
     <section id="controls"><div class="empty">Pick a component.</div></section>
     <p id="pressed" class="muted"></p>
   </div>
 </main>
+<div id="view-debug" hidden>
+  <div class="toolbar">
+    <button id="pause">Pause</button>
+    <button id="clear">Clear</button>
+    <label title="NoOps, Poll requests and Polls that report no change: many per second"><input type="checkbox" id="polls"> Show polls and NoOps</label>
+    <label>Filter <input type="text" id="filter" placeholder="method, component, control…"></label>
+  </div>
+  <div class="panes">
+    <section class="pane">
+      <h2>Panel ⇄ bridge <select id="panel-filter"><option value="">All panels</option></select> <span class="muted" id="panel-count"></span></h2>
+      <div class="log" id="log-panel"></div>
+    </section>
+    <section class="pane">
+      <h2>Bridge ⇄ design <span class="muted" id="design-who"></span> <span class="muted" id="design-count"></span></h2>
+      <div class="log" id="log-design"></div>
+    </section>
+  </div>
+</div>
 <script>
 const $ = (id) => document.getElementById(id);
 let info = null, selected = new URLSearchParams(location.search).get('component'), editing = false;
@@ -88,6 +141,7 @@ async function refreshInfo() {
     $('offline').textContent = info.offline ? 'Go online' : 'Go offline';
     $('offline').className = info.offline ? 'primary' : '';
     $('pressed').textContent = info.pressed?.length ? `Triggers fired: ${info.pressed.slice(-8).join(' · ')}` : '';
+    if ($('tabs').hidden === info.traffic) { $('tabs').hidden = !info.traffic; showTab(); }
   } catch (e) {
     $('mode').textContent = 'bridge unreachable';
     $('mode').className = 'pill bad';
@@ -159,7 +213,7 @@ function editor(c) {
 }
 
 async function refreshControls() {
-  if (!selected || editing) return;
+  if (!selected || editing || tab === 'debug') return;
   let controls;
   try { controls = await api('/api/controls?component=' + encodeURIComponent(selected)); }
   catch (e) { $('controls').innerHTML = `<div class="empty">${e.message}</div>`; return; }
@@ -176,6 +230,123 @@ async function refreshControls() {
   }
   $('controls').replaceChildren(table);
 }
+
+// Debug tab (emulate mode): the raw JSON-RPC, panel side on the left, design side on the right.
+let tab = 'controls', lastSeq = 0, paused = false, fetching = false;
+const MAX_ROWS = 1000;
+const panelsSeen = new Set();
+
+function showTab() {
+  tab = !$('tabs').hidden && location.hash === '#debug' ? 'debug' : 'controls';
+  for (const b of $('tabs').children) b.className = b.dataset.tab === tab ? 'on' : '';
+  $('view-controls').hidden = tab !== 'controls';
+  $('view-debug').hidden = tab !== 'debug';
+  document.body.classList.toggle('debugging', tab === 'debug');
+  if (tab === 'debug') refreshTraffic();
+}
+
+const shortWho = (who) => who.replace(/ \(.*\)$/, '');
+const clip = (s, n = 240) => (s.length > n ? s.slice(0, n) + '…' : s);
+
+function row(e) {
+  let m = null;
+  try { m = JSON.parse(e.text); } catch { /* not JSON: shown as is */ }
+  const d = document.createElement('details');
+  d.className = 'msg';
+  d.dataset.who = e.who;
+  d.dataset.text = e.text.toLowerCase();
+  const s = document.createElement('summary');
+  const span = (cls, text, title) => { const x = document.createElement('span'); x.className = cls; x.textContent = text; if (title) x.title = title; s.append(x); };
+  span('t', new Date(e.time).toLocaleTimeString([], { hour12: false }) + '.' + String(e.time % 1000).padStart(3, '0'));
+  if (e.dir === 'event') {
+    d.classList.add('event');
+    span('p', `${e.side === 'panel' ? shortWho(e.who) + ': ' : ''}${e.text}`);
+    s.onclick = (ev) => ev.preventDefault();
+  } else {
+    const peer = e.side === 'panel' ? shortWho(e.who) : 'design';
+    span('dir ' + (e.dir === 'tx' ? 'to' : 'from'), (e.dir === 'tx' ? '→ ' : '← ') + peer, (e.dir === 'tx' ? 'Sent to ' : 'Received from ') + e.who);
+    const answer = m && !m.method && (m.result !== undefined || m.error !== undefined);
+    if (m?.error) d.classList.add('err');
+    // QRWC's ids are UUIDs: the first 8 characters are enough to match a request to its answer.
+    const id = m?.id == null ? '' : ' #' + String(m.id).slice(0, 8);
+    span('m', `${e.method ?? m?.method ?? '?'}${id}${answer ? (m.error ? ' error' : ' result') : ''}`, m?.id == null ? '' : `id ${m.id}`);
+    const body = m ? (answer ? (m.error ?? m.result) : m.params) : e.text;
+    span('p', body === undefined ? '' : clip(typeof body === 'string' ? body : JSON.stringify(body)));
+    // The pretty JSON is built on first open: most rows are never opened.
+    d.ontoggle = () => {
+      if (!d.open || d.querySelector('pre')) return;
+      const pre = document.createElement('pre');
+      pre.textContent = m ? JSON.stringify(m, null, 2) : e.text;
+      d.append(pre);
+    };
+  }
+  d.append(s);
+  return d;
+}
+
+function matches(d) {
+  const f = $('filter').value.trim().toLowerCase();
+  const who = $('panel-filter').value;
+  return (!f || d.dataset.text.includes(f) || d.textContent.toLowerCase().includes(f)) &&
+    (!who || !d.closest('#log-panel') || d.dataset.who === who);
+}
+
+function applyFilter() {
+  for (const d of document.querySelectorAll('.log .msg')) d.hidden = !matches(d);
+}
+
+function counts() {
+  $('panel-count').textContent = `${$('log-panel').childElementCount} messages`;
+  $('design-count').textContent = `${$('log-design').childElementCount} messages`;
+}
+
+async function refreshTraffic() {
+  if (tab !== 'debug' || paused || fetching) return;
+  fetching = true;
+  try {
+    const t = await api('/api/traffic?after=' + lastSeq);
+    $('polls').checked = t.polls;
+    // The bridge restarted: its numbering starts over.
+    if (t.seq < lastSeq) { lastSeq = 0; clearLogs(); return; }
+    const logs = { panel: $('log-panel'), design: $('log-design') };
+    const atEnd = {};
+    for (const [k, el] of Object.entries(logs)) atEnd[k] = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+    for (const e of t.entries) {
+      const d = row(e);
+      logs[e.side].append(d);
+      d.hidden = !matches(d);
+      if (e.side === 'design') { $('design-who').textContent = e.who; }
+      else if (!panelsSeen.has(e.who)) { panelsSeen.add(e.who); $('panel-filter').add(new Option(shortWho(e.who), e.who)); }
+      lastSeq = e.seq;
+    }
+    for (const [k, el] of Object.entries(logs)) {
+      while (el.childElementCount > MAX_ROWS) el.firstElementChild.remove();
+      if (atEnd[k]) el.scrollTop = el.scrollHeight;
+    }
+    counts();
+  } catch { /* bridge unreachable: the header says so */ }
+  finally { fetching = false; }
+}
+
+function clearLogs() {
+  $('log-panel').replaceChildren();
+  $('log-design').replaceChildren();
+  counts();
+}
+
+for (const b of $('tabs').children) b.onclick = () => { location.hash = b.dataset.tab === 'debug' ? 'debug' : ''; };
+window.onhashchange = showTab;
+$('pause').onclick = () => {
+  paused = !paused;
+  $('pause').textContent = paused ? 'Resume' : 'Pause';
+  $('pause').className = paused ? 'primary' : '';
+  refreshTraffic();
+};
+$('clear').onclick = clearLogs;
+$('polls').onchange = () => api('/api/traffic', { polls: $('polls').checked }).catch((e) => alert(e.message));
+$('filter').oninput = applyFilter;
+$('panel-filter').onchange = applyFilter;
+setInterval(refreshTraffic, 300);
 
 $('disconnect').onclick = () => api('/api/disconnect', {}).then(refreshInfo);
 $('offline').onclick = () => api('/api/offline', { offline: !info?.offline }).then(refreshInfo);

@@ -8,6 +8,7 @@ import { MockBackend } from './mock-backend.ts';
 import { QrcBackend } from './qrc-backend.ts';
 import { QRWC_PATH, startServer } from './server.ts';
 import { takeSnapshot } from './snapshot.ts';
+import { Traffic } from './traffic.ts';
 
 const USAGE = `qrwc-bridge: a stand-in Q-SYS Core for QRWC panels (qrwc-svelte, @q-sys/qrwc)
 
@@ -109,8 +110,10 @@ if (command === 'snapshot') {
 }
 
 let backend: Backend;
+let traffic: Traffic | undefined;
 if (command === 'emulate') {
-  const b = new QrcBackend({ ...qrc, log });
+  traffic = new Traffic();
+  const b = new QrcBackend({ ...qrc, log, traffic });
   b.start();
   backend = b;
 } else if (command === 'mock') {
@@ -138,7 +141,7 @@ const port = int(pick(o.port, 'PORT'), 8080, '--port');
 const listen = pick(o.listen, 'LISTEN') ?? '0.0.0.0';
 
 try {
-  const server = await startServer({ backend, port, listen, apiKey: pick(o['api-key'], 'BRIDGE_API_KEY'), tls, log });
+  const server = await startServer({ backend, port, listen, apiKey: pick(o['api-key'], 'BRIDGE_API_KEY'), tls, log, traffic });
   const scheme = tls ? 'wss' : 'ws', web = tls ? 'https' : 'http';
   log.info(`Panels: ${scheme}://localhost:${server.port}${QRWC_PATH}  (VITE_QSYS_CORE_IP=localhost:${server.port}, VITE_QSYS_SECURE=${!!tls})`);
   log.info(`Control page: ${web}://localhost:${server.port}/`);

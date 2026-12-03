@@ -74,6 +74,12 @@ or just run it with Node.
 The bridge reconnects on its own. While Designer isn't in Emulate mode, it turns panels away the
 way a Core that's starting up does, and qrwc-svelte keeps retrying.
 
+**Debug tab.** In emulate mode the control page has a Debug tab: every JSON-RPC message between
+the panels and the bridge on the left, and between the bridge and Designer on the right, with
+connects and disconnects. Click a message to see its JSON. NoOps and Polls that report nothing are
+left out (the bridge polls Designer 20 times a second) unless you tick *Show polls and NoOps*.
+Access keys and QRC passwords are blanked. The bridge keeps the last 1000 messages per side.
+
 **What Emulate mode can't do.** There's no audio, so meters, levels and anything else computed
 from audio stay still. Control logic, Lua scripts, snapshots and component controls work
 (QSC: *Emulate Mode*).
@@ -166,6 +172,7 @@ src/session.ts       one panel: the QRWC side
 src/qrc-backend.ts   emulate mode: the QRC side
 src/mock-backend.ts  mock mode
 src/server.ts        HTTP/WebSocket server, control page API
+src/traffic.ts       the Debug tab's message log
 src/design.ts        design.json / snapshot / seed loading
 ```
 

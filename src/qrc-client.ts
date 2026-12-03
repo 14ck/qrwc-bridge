@@ -14,6 +14,8 @@ interface Pending {
 export interface QrcClientEvents {
   /** A message from the Core with a method and no id, e.g. EngineStatus. */
   notification: [method: string, params: unknown];
+  /** Every message as sent or received, for the Debug tab. `method` is the request's, for a response. */
+  traffic: [dir: 'tx' | 'rx', text: string, method: string | undefined];
   close: [reason: string];
 }
 
@@ -69,7 +71,9 @@ export class QrcClient extends EventEmitter<QrcClientEvents> {
         reject(new Error(`${method} timed out after ${timeoutMs / 1000} s`));
       }, timeoutMs);
       this.#pending.set(id, { method, resolve: resolve as (r: unknown) => void, reject, timer });
-      this.#socket.write(JSON.stringify({ jsonrpc: '2.0', method, params, id }) + '\0');
+      const text = JSON.stringify({ jsonrpc: '2.0', method, params, id });
+      this.#socket.write(text + '\0');
+      this.emit('traffic', 'tx', text, method);
     });
   }
 
@@ -93,17 +97,20 @@ export class QrcClient extends EventEmitter<QrcClientEvents> {
     try {
       m = JSON.parse(text);
     } catch {
+      this.emit('traffic', 'rx', text, undefined);
       return;
     }
     if (m.id !== undefined && m.id !== null) {
       const p = this.#pending.get(m.id);
+      this.emit('traffic', 'rx', text, p?.method);
       if (!p) return;
       this.#pending.delete(m.id);
       clearTimeout(p.timer);
       if (m.error) p.reject(new RpcError(m.error.code ?? -32603, m.error.message ?? `${p.method} failed`));
       else p.resolve(m.result);
-    } else if (m.method) {
-      this.emit('notification', m.method, m.params);
+    } else {
+      this.emit('traffic', 'rx', text, m.method);
+      if (m.method) this.emit('notification', m.method, m.params);
     }
   }
 

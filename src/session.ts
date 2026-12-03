@@ -1,6 +1,7 @@
 import type { WebSocket } from 'ws';
 import type { Backend } from './backend.ts';
 import type { Log } from './log.ts';
+import type { Traffic } from './traffic.ts';
 import { ErrorCode, RpcError, type ControlChange, type EngineStatus, type SetRequest } from './types.ts';
 
 // One panel's QRWC connection. QRWC is QRC's JSON-RPC over a WebSocket at /qrc-public-api/v0:
@@ -47,6 +48,8 @@ export interface SessionOptions {
   apiKey?: string;
   log: Log;
   label: string;
+  /** Records every message to and from the panel, for the Debug tab. */
+  traffic?: Traffic;
 }
 
 export class Session {
@@ -67,15 +70,19 @@ export class Session {
   }
 
   sendStatus(status: EngineStatus) {
-    this.#send({ jsonrpc: '2.0', method: 'EngineStatus', params: status });
+    this.#send({ jsonrpc: '2.0', method: 'EngineStatus', params: status }, 'EngineStatus');
   }
 
   close(code = 1001, reason = '') {
     this.#ws.close(code, reason);
   }
 
-  #send(message: unknown) {
-    if (this.#ws.readyState === this.#ws.OPEN) this.#ws.send(JSON.stringify(message));
+  /** `method`: the request this answers, for the Debug tab. */
+  #send(message: unknown, method?: string) {
+    if (this.#ws.readyState !== this.#ws.OPEN) return;
+    const text = JSON.stringify(message);
+    this.#ws.send(text);
+    this.#opt.traffic?.record('panel', 'tx', this.label, text, method);
   }
 
   async #onMessage(text: string) {
@@ -83,19 +90,22 @@ export class Session {
     try {
       req = JSON.parse(text);
     } catch {
+      this.#opt.traffic?.record('panel', 'rx', this.label, text);
       this.#send({ jsonrpc: '2.0', id: null, error: { code: ErrorCode.ParseError, message: 'Parse error' } });
       return;
     }
+    const method = typeof req.method === 'string' ? req.method : undefined;
+    this.#opt.traffic?.record('panel', 'rx', this.label, text, method);
     const id = req.id ?? null;
     try {
       const result = await this.#handle(req);
       // @q-sys/qrwc only resolves a response whose result is truthy.
-      if (id !== null) this.#send({ jsonrpc: '2.0', id, result: result || true });
+      if (id !== null) this.#send({ jsonrpc: '2.0', id, result: result || true }, method);
     } catch (e) {
       const err = e instanceof RpcError ? e : new RpcError(ErrorCode.ServerError, (e as Error).message ?? String(e));
       if (!(e instanceof RpcError)) this.#opt.log.warn(`${this.label}: ${String(req.method)} failed: ${err.message}`);
       else this.#opt.log.debug(`${this.label}: ${String(req.method)} → error ${err.code} ${err.message}`);
-      if (id !== null) this.#send({ jsonrpc: '2.0', id, error: { code: err.code, message: err.message } });
+      if (id !== null) this.#send({ jsonrpc: '2.0', id, error: { code: err.code, message: err.message } }, method);
     }
   }
 

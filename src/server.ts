@@ -7,6 +7,7 @@ import type { Backend } from './backend.ts';
 import type { Log } from './log.ts';
 import { MockBackend, type ControlInit } from './mock-backend.ts';
 import { Session } from './session.ts';
+import type { Traffic } from './traffic.ts';
 import { RpcError } from './types.ts';
 
 export const QRWC_PATH = '/qrc-public-api/v0';
@@ -19,6 +20,8 @@ export interface ServerOptions {
   apiKey?: string;
   tls?: { cert: string; key: string };
   log: Log;
+  /** Serves GET/POST /api/traffic for the Debug tab. */
+  traffic?: Traffic;
 }
 
 export interface BridgeServer {
@@ -54,9 +57,11 @@ const readBody = (req: http.IncomingMessage) =>
  *   POST /api/offline  {offline: true|false}         drop panels and refuse new ones, like a Core
  *                                                     that's offline or rebooting
  *   POST /api/disconnect                             drop panels once; they reconnect
+ *   GET  /api/traffic?after=<seq>         messages to and from panels and the design (emulate)
+ *   POST /api/traffic  {polls: true|false}            also record NoOps and empty Polls
  */
 export async function startServer(opt: ServerOptions): Promise<BridgeServer> {
-  const { backend, log } = opt;
+  const { backend, log, traffic } = opt;
   const sessions = new Set<Session>();
   let offline = false;
   let nextId = 1;
@@ -86,6 +91,7 @@ export async function startServer(opt: ServerOptions): Promise<BridgeServer> {
           status: backend.status() ?? null,
           panels: [...sessions].map((s) => s.label),
           offline,
+          traffic: !!traffic,
           pressed: backend instanceof MockBackend ? backend.pressed.slice(-20) : undefined,
         };
       case 'GET /api/components':
@@ -113,6 +119,15 @@ export async function startServer(opt: ServerOptions): Promise<BridgeServer> {
       case 'POST /api/disconnect':
         dropAll('Dropped by qrwc-bridge');
         return true;
+      case 'GET /api/traffic':
+        if (!traffic) throw new RpcError(404, 'No traffic log: only in emulate mode');
+        return { seq: traffic.seq, polls: traffic.polls, entries: traffic.since(Number(url.searchParams.get('after')) || 0) };
+      case 'POST /api/traffic': {
+        if (!traffic) throw new RpcError(404, 'No traffic log: only in emulate mode');
+        const b = (await readBody(req)) as { polls?: boolean };
+        traffic.polls = b.polls === true;
+        return { polls: traffic.polls };
+      }
       default:
         throw new RpcError(404, `No route ${route}`);
     }
@@ -151,15 +166,18 @@ export async function startServer(opt: ServerOptions): Promise<BridgeServer> {
       // A Core that's starting up opens the socket and closes it at once; qrwc-svelte retries.
       if (offline || !status) {
         log.debug(`${label} turned away: ${offline ? 'offline' : 'no design'}`);
+        traffic?.record('panel', 'event', label, `Turned away: ${offline ? 'the bridge is offline' : 'no design'}`);
         ws.close(1013, offline ? 'Core offline' : 'Q-SYS design not available');
         return;
       }
-      const session = new Session(ws, { backend, apiKey: opt.apiKey, log, label });
+      const session = new Session(ws, { backend, apiKey: opt.apiKey, log, label, traffic });
       sessions.add(session);
       log.info(`${label} connected (${sessions.size} connected)`);
-      ws.on('close', () => {
+      traffic?.record('panel', 'event', label, 'Connected');
+      ws.on('close', (code, reason) => {
         sessions.delete(session);
         log.info(`${label} disconnected (${sessions.size} connected)`);
+        traffic?.record('panel', 'event', label, `Disconnected (${code}${reason.length ? ` ${reason}` : ''})`);
       });
       session.sendStatus(status);
     });

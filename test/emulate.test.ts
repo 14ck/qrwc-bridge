@@ -2,6 +2,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { silentLog } from '../src/log.ts';
 import { QrcBackend } from '../src/qrc-backend.ts';
+import { QRWC_PATH, startServer } from '../src/server.ts';
+import { Traffic, type TrafficEntry } from '../src/traffic.ts';
 import { bridge, qrcStub, qrwc, until } from './helpers.ts';
 
 const cleanup: (() => unknown)[] = [];
@@ -66,6 +68,39 @@ describe('emulate mode', () => {
     cleanup.push(() => again.close());
     await again.components.Room!.controls.MicMute!.update(true);
     await until(() => stub.mock.cache.get('Room', 'MicMute')?.Value === 1);
+  });
+
+  it('logs both sides of the traffic for the Debug tab, without polls or secrets', async () => {
+    const stub = await qrcStub();
+    cleanup.push(() => stub.close());
+    const traffic = new Traffic();
+    const backend = new QrcBackend({ host: '127.0.0.1', port: stub.port, log: silentLog, pollMs: 20, traffic });
+    backend.start();
+    cleanup.push(() => backend.close());
+    await until(() => !!backend.status());
+    const server = await startServer({ backend, port: 0, listen: '127.0.0.1', apiKey: 'secret', log: silentLog, traffic });
+    cleanup.push(() => server.close());
+    const q = await qrwc(`ws://127.0.0.1:${server.port}${QRWC_PATH}`, 'secret');
+    cleanup.push(() => q.close());
+    await q.components.Room!.controls.MicMute!.update(true);
+    await new Promise((r) => setTimeout(r, 100));
+
+    const r = await fetch(`http://127.0.0.1:${server.port}/api/traffic`);
+    const { entries } = (await r.json()) as { entries: TrafficEntry[] };
+    const seen = (side: string, dir: string, method: string) => entries.some((e) => e.side === side && e.dir === dir && e.method === method);
+    expect(seen('panel', 'rx', 'Component.Set')).toBe(true);
+    expect(seen('panel', 'tx', 'Component.Set')).toBe(true);
+    expect(seen('panel', 'tx', 'EngineStatus')).toBe(true);
+    expect(seen('design', 'tx', 'Component.Set')).toBe(true);
+    expect(seen('design', 'rx', 'Component.Get')).toBe(true);
+    expect(entries.some((e) => e.side === 'panel' && e.dir === 'event' && e.text === 'Connected')).toBe(true);
+    // Polls happen many times a second: left out unless asked for, as is the access key.
+    expect(entries.some((e) => e.method === 'NoOp' || (e.method === 'ChangeGroup.Poll' && e.text.includes('"Changes":[]')))).toBe(false);
+    expect(entries.some((e) => e.text.includes('secret'))).toBe(false);
+
+    await fetch(`http://127.0.0.1:${server.port}/api/traffic`, { method: 'POST', body: JSON.stringify({ polls: true }) });
+    const seq = traffic.seq;
+    await until(() => traffic.since(seq).some((e) => e.side === 'design' && e.method === 'ChangeGroup.Poll'));
   });
 
   it('turns panels away while there is no Designer', async () => {
