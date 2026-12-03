@@ -106,6 +106,7 @@
     <button id="pause">Pause</button>
     <button id="clear">Clear</button>
     <label title="NoOps, Poll requests and Polls that report no change: many per second"><input type="checkbox" id="polls"> Show polls and NoOps</label>
+    <label title="Hide every NoOp and change-group Poll, including Polls that report changes: leaves presses (Component.Set) and their answers"><input type="checkbox" id="hide-polls"> Hide polling</label>
     <label>Filter <input type="text" id="filter" placeholder="method, component, control…"></label>
   </div>
   <div class="panes">
@@ -255,6 +256,9 @@ function row(e) {
   d.className = 'msg';
   d.dataset.who = e.who;
   d.dataset.text = e.text.toLowerCase();
+  // An answer carries the method it answers in e.method.
+  const method = e.method ?? m?.method;
+  if (method === 'ChangeGroup.Poll' || method === 'NoOp') d.dataset.poll = '1';
   const s = document.createElement('summary');
   const span = (cls, text, title) => { const x = document.createElement('span'); x.className = cls; x.textContent = text; if (title) x.title = title; s.append(x); };
   span('t', new Date(e.time).toLocaleTimeString([], { hour12: false }) + '.' + String(e.time % 1000).padStart(3, '0'));
@@ -287,7 +291,8 @@ function row(e) {
 function matches(d) {
   const f = $('filter').value.trim().toLowerCase();
   const who = $('panel-filter').value;
-  return (!f || d.dataset.text.includes(f) || d.textContent.toLowerCase().includes(f)) &&
+  return !($('hide-polls').checked && d.dataset.poll) &&
+    (!f || d.dataset.text.includes(f) || d.textContent.toLowerCase().includes(f)) &&
     (!who || !d.closest('#log-panel') || d.dataset.who === who);
 }
 
@@ -344,6 +349,7 @@ $('pause').onclick = () => {
 };
 $('clear').onclick = clearLogs;
 $('polls').onchange = () => api('/api/traffic', { polls: $('polls').checked }).catch((e) => alert(e.message));
+$('hide-polls').onchange = applyFilter;
 $('filter').oninput = applyFilter;
 $('panel-filter').onchange = applyFilter;
 setInterval(refreshTraffic, 300);

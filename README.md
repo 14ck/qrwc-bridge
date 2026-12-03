@@ -78,6 +78,8 @@ way a Core that's starting up does, and qrwc-svelte keeps retrying.
 the panels and the bridge on the left, and between the bridge and Designer on the right, with
 connects and disconnects. Click a message to see its JSON. NoOps and Polls that report nothing are
 left out (the bridge polls Designer 20 times a second) unless you tick *Show polls and NoOps*.
+Tick *Hide polling* to hide every Poll and NoOp, Polls that report changes included, and see only
+the presses (`Component.Set`), their answers and the connection setup.
 Access keys and QRC passwords are blanked. The bridge keeps the last 1000 messages per side.
 
 **What Emulate mode can't do.** There's no audio, so meters, levels and anything else computed
