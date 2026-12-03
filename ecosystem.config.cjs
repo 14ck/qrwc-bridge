@@ -5,7 +5,7 @@
 //   pm2 start ecosystem.config.cjs --only qrwc-bridge-mock     serve a design from ./data
 //
 // Start one app, not both: they listen on the same port, as the panel expects.
-// Settings come from the environment or a .env file next to this one, as with compose.yaml
+// Settings come from the environment or a .env file next to this one
 // (see README.md). After changing them: pm2 restart <name> --update-env.
 
 const path = require('node:path');

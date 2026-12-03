@@ -19,14 +19,12 @@ panels, or take the "Core" offline to test the panel's connecting screen.
 
 ## Install
 
-Without Docker you need Node 22+ and pnpm (`npm install -g pnpm`, or `mise use -g pnpm`).
+You need Node 22+ and pnpm (`npm install -g pnpm`, or `mise use -g pnpm`).
 
 ```sh
 pnpm install          # also builds dist/
 pnpm test
 ```
-
-With Docker you need neither: `docker compose` builds the image.
 
 ## Point the panel at it
 
@@ -54,22 +52,13 @@ bridge listens on every network interface by default; pass `--listen 127.0.0.1` 
 
 | You're on                       | Designer runs on                  | Start the bridge with                                                       |
 | ------------------------------- | --------------------------------- | --------------------------------------------------------------------------- |
-| Windows, Docker Desktop         | the same PC                       | `docker compose --profile emulate up` (`QRC_HOST` defaults to `host.docker.internal`) |
-| Windows, no Docker              | the same PC                       | `pnpm install && pnpm start emulate`                                       |
-| Linux or Mac, Designer in a VM  | a Windows VM                      | `QRC_HOST=<VM IP> docker compose --profile emulate up`, or `node dist/cli.js emulate --qrc-host <VM IP>` |
-| Anywhere                        | another PC on the network         | as above, with `QRC_HOST=<that PC's IP>`                                    |
+| Windows                         | the same PC                       | `pnpm start emulate`                                                        |
+| Linux or Mac, Designer in a VM  | a Windows VM                      | `pnpm start emulate --qrc-host <VM IP>`, or `QRC_HOST=<VM IP> pnpm start emulate` |
+| Anywhere                        | another PC on the network         | as above, with that PC's IP                                                 |
+| In the background, with pm2     | any of the above                  | `QRC_HOST=<IP> pm2 start ecosystem.config.cjs --only qrwc-bridge-emulate` (see [pm2](#keep-it-running-with-pm2)) |
 
 When Designer runs on a **different** machine (a VM included), allow inbound TCP 1710 in that
 machine's Windows Firewall.
-
-On **Linux**, a host firewall often drops traffic from Docker's bridge network, so the container
-can't reach a VM or `host.docker.internal`. Run it on the host network instead:
-
-```sh
-docker run --rm --network host -e QRC_HOST=<VM IP> qrwc-bridge emulate
-```
-
-or just run it with Node.
 
 The bridge reconnects on its own. While Designer isn't in Emulate mode, it turns panels away the
 way a Core that's starting up does, and qrwc-svelte keeps retrying.
@@ -88,11 +77,17 @@ from audio stay still. Control logic, Lua scripts, snapshots and component contr
 
 ## Mock mode
 
-```sh
-node dist/cli.js mock path/to/qsys/design.json --seed seed.json
-# or
-DESIGN=/data/design.json docker compose --profile mock up    # ./data is /data in the container
-```
+Mock mode needs only a design file (see below), and optionally a seed with starting values. No
+Designer, no network, no firewall rules.
+
+| You want                              | Start the bridge with                                                                 |
+| ------------------------------------- | ------------------------------------------------------------------------------------- |
+| The example room                      | `pnpm start mock data/example.design.json --seed data/example.seed.json`             |
+| Your design                           | `pnpm start mock path/to/qsys/design.json --seed seed.json`, or `node dist/cli.js mock …` |
+| A snapshot of a real design           | as above, with `room.snapshot.json` in place of `design.json`                         |
+| In the background, with pm2           | `DESIGN=data/room.snapshot.json pm2 start ecosystem.config.cjs --only qrwc-bridge-mock` (see [pm2](#keep-it-running-with-pm2)) |
+
+The design can also come from `DESIGN`, and the seed from `SEED`. The seed is optional.
 
 The design file is one of:
 
@@ -103,7 +98,6 @@ The design file is one of:
 
   ```sh
   node dist/cli.js snapshot --qrc-host <Designer's machine> -o data/room.snapshot.json
-  docker compose run --rm emulate snapshot -o /data/room.snapshot.json
   ```
 
 `--seed` (`SEED`) sets starting values: `{ "<Code Name>": { "<control>": value } }`. A value is
@@ -122,8 +116,8 @@ Core's:
 
 ## Keep it running with pm2
 
-To run the bridge in the background, restart it if it dies, and start it at boot, without
-Docker: install pm2 (`npm install -g pm2`), `pnpm install`, then start **one** of the two apps in
+To run the bridge in the background, restart it if it dies, and start it at boot: install pm2
+(`npm install -g pm2`), `pnpm install`, then start **one** of the two apps in
 `ecosystem.config.cjs` (they share the port):
 
 ```sh
@@ -132,14 +126,14 @@ pm2 logs qrwc-bridge-emulate
 pm2 save && pm2 startup     # start at boot: run the command pm2 startup prints
 ```
 
-Settings come from the environment or a `.env` file next to the config, as with Docker
-(`DESIGN` is a normal path here, e.g. `data/room.snapshot.json`). After changing them:
+Settings come from the environment or a `.env` file next to the config (e.g.
+`DESIGN=data/room.snapshot.json`). After changing them:
 `pm2 restart qrwc-bridge-emulate --update-env`. After `git pull`, run `pnpm build` and restart.
 An option error or a port in use stops the app instead of restarting it: see `pm2 logs`.
 
 ## Options
 
-`node dist/cli.js --help` lists them all. Each is also an environment variable for Docker or pm2:
+`node dist/cli.js --help` lists them all. Each is also an environment variable (handy with pm2):
 
 | Flag                                | Env                           | Default                                   |
 | ----------------------------------- | ----------------------------- | ----------------------------------------- |
