@@ -112,9 +112,26 @@ Core's:
 - `selector.N` buttons are exclusive.
 - Panels can't write Read Only controls.
 
+## Keep it running with pm2
+
+To run the bridge in the background, restart it if it dies, and start it at boot, without
+Docker: install pm2 (`npm install -g pm2`), `pnpm install`, then start **one** of the two apps in
+`ecosystem.config.cjs` (they share the port):
+
+```sh
+pm2 start ecosystem.config.cjs --only qrwc-bridge-emulate   # or qrwc-bridge-mock
+pm2 logs qrwc-bridge-emulate
+pm2 save && pm2 startup     # start at boot: run the command pm2 startup prints
+```
+
+Settings come from the environment or a `.env` file next to the config, as with Docker
+(`DESIGN` is a normal path here, e.g. `data/room.snapshot.json`). After changing them:
+`pm2 restart qrwc-bridge-emulate --update-env`. After `git pull`, run `pnpm build` and restart.
+An option error or a port in use stops the app instead of restarting it: see `pm2 logs`.
+
 ## Options
 
-`node dist/cli.js --help` lists them all. Each is also an environment variable for Docker:
+`node dist/cli.js --help` lists them all. Each is also an environment variable for Docker or pm2:
 
 | Flag                                | Env                           | Default                                   |
 | ----------------------------------- | ----------------------------- | ----------------------------------------- |
